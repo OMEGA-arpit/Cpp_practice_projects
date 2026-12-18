@@ -1,0 +1,91 @@
+Today we are demonstrating the complete migration of the Tera2 firmware delivery platform from 
+TeamCity and JFrog Artifactory to Azure DevOps and Sonatype Nexus.
+
+every pipeline, every artifact path, every check has been implemented in code and tested against real firmware builds and 
+validated with a successful live run that produced published firmware in Nexus. We will walk through what we built, how it works, and show you the artifacts it generated.
+
+
+
+So, in tera2 product line we have 3 products for Team Shield i.e. RWC host, ZC and host card software. 
+
+Previously we were relied on TeamCity for CI orchestration, JFrog Artifactory for artifact storage, and a set of build scripts tightly coupled to TeamCity's agent environment. 
+
+Now, after migration we have 
+Codeway Azure DevOps pipelines-as-code for the CI. 
+Sonatype Nexus raw repository for the single artifact store. 
+Harbor for storing docker images. 
+
+Five registered ADO pipelines:
+PR build,          manual publish,         release/promotion,          Docker image build,          scheduled tag creation.
+
+
+After explaining about migration goals 
+
+So, what was happening in Teamcity , show image1 (Legacy platform)
+
+Then show target design of ADO , show image2 (target platform)
+
+Then start explaining about the file structure of the github PR and how the code starts when we push code
+pr-build - start execution as soon as we push code
+stages folder - different stages of checks, firmware-builds check all the builds
+publish.yaml - This pipeline lets an operator publish a specific firmware version to Nexus on demand, without triggering a full release cycle. Useful for hotfixes and controlled re-publishes.
+release.yml - release promotion pipeline triggered by git tags
+scheduled-tags.yaml - 
+nexus-upload - upload to nexus
+
+
+
+
+
+git tag -a release/26.07.0-rc1 -m "Verification: RC build + approval gate test"
+git push origin release/26.07.0-rc1
+
+
+
+Security
+All credentials (Nexus user token, GHS license host/port, Harbor registry) are stored in Azure DevOps variable groups Defaults and tera2-common. They are never hardcoded in YAML.
+The GHS license host and port are injected into the firmware builder container as environment variables at runtime only. They are not written to files, logs, or artifacts.
+Nexus authentication uses a user token (not SSO password). Tokens can be rotated independently of user accounts.
+
+
+
+
+
+
+
+Think of channels/ as a release catalogue — a separate, clean location where consumers look up "what is the latest canary/dev/beta/stable firmware?" rather than having to know exact version paths.
+
+What it contains:
+
+Each channel folder holds exactly one ZIP per product per version:
+
+Why it's needed:
+
+In JFrog, each channel was a physically separate repository (tera2-generic-canary-local, tera2-generic-dev-local, etc.). Management Console and internal tooling subscribed to a specific channel repo and downloaded whatever was in it.
+
+In Nexus (a single raw repo), there is no concept of "repo per channel". So channels/ replicates that exact path structure. A consumer subscribed to canary downloads from channels/canary/com.teradici/... — same path shape, different root. The actual firmware binary is stored once under endpoints/client/...; the channel ZIP is a separate copy placed there specifically so channel-aware consumers can find it.
+
+
+
+Harbor               ADO                         Nexus
+(container store)    (CI/CD orchestrator)         (artifact store)
+
+firmware_builder ──► Agent pulls image
+Docker image         Container starts
+                     GHS compiler inside
+                     
+                     release.tcl runs  ──────────► Upload to
+                     FCT runs                       endpoints/client/...
+                     Artifacts produced             endpoints/host/...
+                     
+                                                    channels/canary/...
+                                                    channels/dev/...
+
+
+
+Harbor stores the firmware_builder Docker image — a pre-built Linux container that has the GHS MULTI compiler, build tools, and all firmware build dependencies installed. ADO pulls it from Harbor via the harbor-docker service endpoint.
+
+ADO is the orchestrator. It runs pipeline YAML from the git repo, spins up an agent from the codeway-aws-linux2023 pool, pulls the firmware_builder container from Harbor, executes release.tcl/build.tcl/FCT inside it, and manages stage dependencies, approvals, and artifact passing between jobs.
+
+Nexus is the artifact destination. ADO uploads the compiled firmware binaries, PCoIP files, ZIPs, and SHA256 checksums to Nexus raw repository anyware at the paths under endpoints/. Later promotion stages write .channel-* marker files and publish ZIPs to channels/.
+
