@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #F7F7F5;
+    color: #18181B;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #F7F7F5;
+    color: #18181B;
+    min-height: 100dvh;
+    overscroll-behavior-y: none;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe area padding for iOS PWA bottom bar */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
